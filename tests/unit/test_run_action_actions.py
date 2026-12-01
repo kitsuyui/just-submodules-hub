@@ -1020,9 +1020,18 @@ def test_commit_submodule_pointers_selected_target_without_change(
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    ("target", "error"),
+    [
+        ("owner/other", "not a registered submodule"),
+        ("", "repository input is required"),
+    ],
+)
 def test_commit_submodule_pointers_rejects_unregistered_target(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    target: str,
+    error: str,
 ) -> None:
     calls: list[list[str]] = []
 
@@ -1043,9 +1052,9 @@ def test_commit_submodule_pointers_rejects_unregistered_target(
     monkeypatch.setattr(commit_submodule_pointers_module.subprocess, "run", fake_run)
 
     fn = reg._REGISTRY["commit-submodule-pointers"]
-    rc = fn(["Update other", "owner/other"])
+    rc = fn(["Update other", target])
     assert rc == 1
-    assert "not a registered submodule" in capsys.readouterr().err
+    assert error in capsys.readouterr().err
     assert calls == []
 
 

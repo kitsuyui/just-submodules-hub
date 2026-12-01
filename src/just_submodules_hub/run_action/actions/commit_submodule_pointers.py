@@ -87,7 +87,7 @@ def commit_submodule_pointers(args: list[str]) -> int:
     committed.
     """
     message = args[0] if args and args[0] else "Update submodule pointers"
-    targets = [arg for arg in args[1:] if arg]
+    targets = args[1:]
 
     paths = read_gitmodules_paths()
     if targets:
@@ -111,15 +111,25 @@ def commit_submodule_pointers(args: list[str]) -> int:
 
     # Check if there is actually something staged (handles ignore=all case)
     diff_proc = subprocess.run(
-        ["git", "diff", "--cached", "--ignore-submodules=none", "--quiet"],
+        [
+            "git",
+            "diff",
+            "--cached",
+            "--ignore-submodules=none",
+            "--quiet",
+            "--",
+            *changed,
+        ],
         check=False,
     )
     if diff_proc.returncode == 0:
         print("No staged changes after selecting submodule pointers")
         return 0
+    if diff_proc.returncode != 1:
+        return diff_proc.returncode
 
     commit_proc = subprocess.run(
-        ["git", "commit", "-m", message],
+        ["git", "commit", "--only", "-m", message, "--", *changed],
         check=False,
     )
     return commit_proc.returncode

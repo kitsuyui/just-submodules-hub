@@ -3,7 +3,15 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from .helpers import add_submodule, advance_remote, create_remote, run
+import pytest
+
+from .helpers import (
+    add_submodule,
+    advance_remote,
+    create_remote,
+    run,
+    write_consumer_justfile,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ACTION_SCRIPT = PROJECT_ROOT / "scripts/repo/run-action.sh"
@@ -35,8 +43,9 @@ def test_commit_submodule_pointers_creates_parent_commit(
     )
     assert sync_proc.returncode == 0, sync_proc.stderr
 
+    write_consumer_justfile(hub_repo)
     commit_proc = subprocess.run(
-        [str(ACTION_SCRIPT), "commit-submodule-pointers", "Update submodule pointers"],
+        ["just", "repo::submodule::pointers::commit"],
         cwd=str(hub_repo),
         text=True,
         capture_output=True,
@@ -93,9 +102,11 @@ def test_commit_submodule_pointers_works_when_submodules_are_ignored_all(
     )
 
 
-def test_commit_submodule_pointers_selected_repo_leaves_other_pointers_unstaged(
+@pytest.mark.parametrize("stage_second", [False, True])
+def test_commit_submodule_pointers_selected_repo_preserves_other_changes(
     tmp_path: Path,
     hub_repo: Path,
+    stage_second: bool,
 ) -> None:
     first_remote = create_remote(
         tmp_path,
@@ -109,7 +120,7 @@ def test_commit_submodule_pointers_selected_repo_leaves_other_pointers_unstaged(
         "second",
         {"README.md": "before\n"},
     )
-    first_path = "repo/github.com/example-owner/first"
+    first_path = "repo/github.com/example-owner/first store"
     second_path = "repo/github.com/example-owner/second"
     add_submodule(hub_repo, first_remote, first_path)
     add_submodule(hub_repo, second_remote, second_path)
@@ -126,13 +137,19 @@ def test_commit_submodule_pointers_selected_repo_leaves_other_pointers_unstaged(
         )
         assert sync_proc.returncode == 0, sync_proc.stderr
 
+    write_consumer_justfile(hub_repo)
+    (hub_repo / "unrelated.txt").write_text("Preserve this staged file\n")
+    run(["git", "add", "--", "unrelated.txt"], cwd=hub_repo)
+    if stage_second:
+        run(["git", "add", "--", second_path], cwd=hub_repo)
+
     before_head = run(["git", "rev-parse", "HEAD"], cwd=hub_repo)
     commit_proc = subprocess.run(
         [
-            str(ACTION_SCRIPT),
-            "commit-submodule-pointers",
-            "Update first pointer",
-            "example-owner/first",
+            "just",
+            "repo::submodule::pointers::commit",
+            "Update first store's pointer",
+            "example-owner/first store",
         ],
         cwd=str(hub_repo),
         text=True,
@@ -141,7 +158,8 @@ def test_commit_submodule_pointers_selected_repo_leaves_other_pointers_unstaged(
     )
     assert commit_proc.returncode == 0, commit_proc.stderr
     assert (
-        run(["git", "log", "-1", "--pretty=%s"], cwd=hub_repo) == "Update first pointer"
+        run(["git", "log", "-1", "--pretty=%s"], cwd=hub_repo)
+        == "Update first store's pointer"
     )
 
     committed_paths = run(
@@ -150,13 +168,17 @@ def test_commit_submodule_pointers_selected_repo_leaves_other_pointers_unstaged(
     ).splitlines()
     assert committed_paths == [first_path]
 
-    staged_paths = run(["git", "diff", "--cached", "--name-only"], cwd=hub_repo)
-    assert staged_paths == ""
+    staged_paths = run(
+        ["git", "diff", "--cached", "--name-only"], cwd=hub_repo
+    ).splitlines()
+    assert staged_paths == (
+        [second_path, "unrelated.txt"] if stage_second else ["unrelated.txt"]
+    )
     unstaged_paths = run(
         ["git", "diff", "--name-only", "--ignore-submodules=none"],
         cwd=hub_repo,
     ).splitlines()
-    assert unstaged_paths == [second_path]
+    assert unstaged_paths == ([] if stage_second else [second_path])
 
 
 def test_commit_submodule_pointers_rejects_unregistered_repo(
